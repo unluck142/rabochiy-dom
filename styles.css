@@ -683,6 +683,11 @@ input {
   font-size: 18px;
   line-height: 1.5;
 }
+.referral .btn {
+  max-width: 100%;
+  line-height: 1.25;
+  white-space: normal;
+}
 
 /* ---------- Отзывы ---------- */
 .reviews {
