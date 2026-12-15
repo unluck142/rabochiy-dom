@@ -1,8 +1,10 @@
 /* ==========================================================================
    Рабочий Дом — обработка формы обратного звонка
-   Форма отправляет заявку через FormSubmit (https://formsubmit.co) на почту
-   rodnoydom1@yandex.ru. Без JavaScript форма работает как обычная HTML-форма
-   и после отправки переходит на страницу thanks.html.
+   1) Сначала заявка уходит на submit.php (тот отправляет её в ВКонтакте).
+   2) Если PHP-обработчик недоступен (например, страница открыта с GitHub Pages)
+      или ВК не ответил — заявка уходит через FormSubmit на почту.
+   3) Если и это не удалось — показываем телефон и готовое письмо.
+   Без JavaScript форма работает как обычная HTML-форма (submit.php + thanks.html).
    ========================================================================== */
 (function () {
   'use strict';
@@ -10,7 +12,8 @@
   var form = document.getElementById('callback-form');
   if (!form) return;
 
-  var ENDPOINT = 'https://formsubmit.co/ajax/rodnoydom1@yandex.ru';
+  var VK_ENDPOINT = 'submit.php';
+  var MAIL_ENDPOINT = 'https://formsubmit.co/ajax/rodnoydom1@yandex.ru';
 
   var nameInput = document.getElementById('cf-name');
   var phoneInput = document.getElementById('cf-phone');
@@ -151,33 +154,55 @@
       _url: 'https://unluck142.github.io/rabochiy-dom/'
     };
 
-    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var timeoutId = controller ? window.setTimeout(function () { controller.abort(); }, 25000) : null;
+    function sendTo(url, timeoutMs) {
+      return new Promise(function (resolve, reject) {
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timer = window.setTimeout(function () {
+          if (controller) controller.abort();
+          reject(new Error('timeout'));
+        }, timeoutMs);
 
-    fetch(ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify(payload),
-      signal: controller ? controller.signal : undefined
-    })
-      .then(function (response) {
-        return response.json().catch(function () { return {}; });
+        fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: JSON.stringify(payload),
+          signal: controller ? controller.signal : undefined
+        })
+          .then(function (response) {
+            return response.json().catch(function () { return {}; });
+          })
+          .then(function (data) {
+            window.clearTimeout(timer);
+            resolve(String(data && data.success) === 'true');
+          })
+          .catch(function (err) {
+            window.clearTimeout(timer);
+            reject(err);
+          });
+      });
+    }
+
+    // Порядок: ВК (submit.php) → почта (FormSubmit) → предложение позвонить
+    sendTo(VK_ENDPOINT, 12000)
+      .catch(function () { return false; })
+      .then(function (sentToVk) {
+        if (sentToVk) return true;
+        return sendTo(MAIL_ENDPOINT, 25000).catch(function () { return false; });
       })
-      .then(function (data) {
-        if (data && String(data.success) === 'true') {
+      .then(function (sent) {
+        if (sent) {
           showSuccess(nameInput.value.trim());
-          return;
+        } else {
+          showError();
         }
-        throw new Error((data && data.message) || 'FormSubmit error');
       })
       .catch(function () {
         showError();
       })
       .then(function () {
-        if (timeoutId) window.clearTimeout(timeoutId);
         submitting = false;
         submitBtn.disabled = false;
         submitBtn.textContent = 'Перезвоните мне';
