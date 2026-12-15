@@ -56,6 +56,40 @@ function rd_is_public_ip(string $ip): bool
 }
 
 /**
+ * Реальный IP посетителя.
+ * На shared-хостинге PHP часто работает за nginx-прокси: тогда REMOTE_ADDR —
+ * внутренний адрес (127.0.0.1 или приватный), а настоящий IP приходит в
+ * заголовках X-Real-IP / X-Forwarded-For. Если REMOTE_ADDR публичный — берём его.
+ */
+function rd_client_ip(): string
+{
+    $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    if (rd_is_public_ip($remote)) {
+        return $remote;
+    }
+
+    // Заголовок, который nginx ставит сам (подделать из браузера нельзя)
+    $real = trim((string) ($_SERVER['HTTP_X_REAL_IP'] ?? ''));
+    if (rd_is_public_ip($real)) {
+        return $real;
+    }
+
+    // В X-Forwarded-For настоящий клиент — последний публичный адрес в цепочке
+    $xff = (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
+    if ($xff !== '') {
+        $parts = array_reverse(array_map('trim', explode(',', $xff)));
+        foreach ($parts as $candidate) {
+            if (rd_is_public_ip($candidate)) {
+                return $candidate;
+            }
+        }
+    }
+
+    // Локальные тесты и частные сети — оставляем как есть
+    return rd_valid_ip($remote) ? $remote : '';
+}
+
+/**
  * Телефон: как показать, только цифры и ключ для блокировки.
  * 89641234567, +7 964 123-45-67 и 7 (964) 123-45-67 дают один ключ 79641234567.
  */

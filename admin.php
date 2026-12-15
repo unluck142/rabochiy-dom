@@ -51,8 +51,8 @@ if ($loggedIn && isset($_GET['logout'])) {
 if (!$loggedIn && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '') === 'login') {
     $attemptsFile = $dataDir . '/login_attempts.json';
     $attempts = rd_json_read($attemptsFile, []);
-    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
-    $key = md5($ip);
+    $ip = rd_client_ip();
+    $key = md5($ip !== '' ? $ip : 'unknown');
     $now = time();
     $entry = (is_array($attempts[$key] ?? null)) ? $attempts[$key] : ['count' => 0, 'first' => $now];
     if ($now - (int) ($entry['first'] ?? 0) > 900) {

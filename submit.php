@@ -105,10 +105,7 @@ if (trim((string) ($input['_honey'] ?? '')) !== '') {
     rd_out(['success' => true, 'ignored' => true]);
 }
 
-$ip = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
-if (!rd_valid_ip($ip)) {
-    $ip = '';
-}
+$ip = rd_client_ip();
 $userAgent = rd_cut(trim((string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), 400);
 $acceptLang = rd_cut(trim((string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '')), 120);
 $page = rd_cut(trim((string) ($input['_url'] ?? $siteUrl)), 200);
