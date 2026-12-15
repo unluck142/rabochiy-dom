@@ -108,8 +108,10 @@
   }
 
   function showError() {
+    var mailBody = 'Имя: ' + nameInput.value.trim() + '\nТелефон: ' + phoneInput.value.trim() + '\n';
+    var mailto = 'mailto:rodnoydom1@yandex.ru?subject=' + encodeURIComponent('Заявка с сайта «Рабочий Дом»') + '&body=' + encodeURIComponent(mailBody);
     showStatus(
-      'Не получилось отправить заявку. <a href="tel:+79645750330">Позвоните нам: +7 964 575-03-30</a> или напишите на <a href="mailto:rodnoydom1@yandex.ru">rodnoydom1@yandex.ru</a>.',
+      'Не получилось отправить заявку автоматически. <a href="tel:+79645750330">Позвоните нам: +7 964 575-03-30</a> или <a href="' + mailto + '">отправьте заявку письмом</a>.',
       true
     );
   }
@@ -145,11 +147,12 @@
       consent: 'Да',
       _subject: 'Заявка с сайта «Рабочий Дом»',
       _template: 'table',
-      _captcha: 'false'
+      _captcha: 'false',
+      _url: 'https://unluck142.github.io/rabochiy-dom/'
     };
 
     var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    var timeoutId = controller ? window.setTimeout(function () { controller.abort(); }, 20000) : null;
+    var timeoutId = controller ? window.setTimeout(function () { controller.abort(); }, 25000) : null;
 
     fetch(ENDPOINT, {
       method: 'POST',
