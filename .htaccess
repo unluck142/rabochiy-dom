@@ -3,14 +3,18 @@
 
 AddDefaultCharset UTF-8
 DirectoryIndex index.html
+Options -Indexes
 
-# Закрыть доступ по HTTP к конфигурации обработчика и к журналу заявок
-<FilesMatch "^(config\.php|\.user\.ini|leads\.log|.*\.log)$">
+# Закрыть доступ по HTTP к настройкам, журналу заявок и блок-листу
+<FilesMatch "^(config\.php|config\.local\.php|lib\.php|leads\.log|.*\.log)$">
   Require all denied
 </FilesMatch>
 
 <IfModule mod_rewrite.c>
   RewriteEngine On
+
+  # Папка с журналом и блок-листом — только для PHP на сервере
+  RewriteRule ^rd_data(/|$) - [F,L]
 
   # 1) Принудительный HTTPS — раскомментируйте ТРИ правила ниже,
   #    когда в панели REG.RU для домена будет установлен нормальный
@@ -28,6 +32,10 @@ DirectoryIndex index.html
 <IfModule mod_headers.c>
   Header set X-Content-Type-Options "nosniff"
   Header set Referrer-Policy "strict-origin-when-cross-origin"
+  <Files "admin.php">
+    Header set X-Robots-Tag "noindex, nofollow"
+    Header set Referrer-Policy "no-referrer"
+  </Files>
 </IfModule>
 
 <IfModule mod_expires.c>

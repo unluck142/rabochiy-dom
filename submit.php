@@ -3,36 +3,41 @@
 declare(strict_types=1);
 
 /**
- * Рабочий Дом — обработчик формы «Оставьте номер — перезвоним».
+ * Рабочий Дом — приём заявки с формы «Оставьте номер — перезвоним».
  *
- * Заявка уходит в ВКонтакте (от имени сообщества — ключ доступа в config.php),
- * опционально дублируется на e-mail и всегда пишется в файл leads.log.
- * Если ВК недоступен, отвечает success:false — тогда страница-сайт сама
- * пробует запасной вариант (форма на FormSubmit / предложение позвонить).
+ * Что делает:
+ *  1) проверяет блок-лист (IP, телефон, ID посетителя) — заблокированному отправителю
+ *     отвечает «успешно», но заявку не отправляет, а только записывает попытку в журнал;
+ *  2) проверяет поля (имя, телефон, согласие), ловушку для ботов и частоту отправок;
+ *  3) собирает сведения об отправителе (IP, география, устройство, экран, время заполнения);
+ *  4) отправляет письмо на e-mail из настроек (с кнопками «заблокировать» и ссылкой в админку);
+ *     при желании дублирует в ВКонтакте;
+ *  5) всегда пишет заявку в журнал rd_data/leads.jsonl (виден в admin.php).
  *
- * Проверка настроек:  submit.php?check=1
- * Отправка тестовой заявки:  submit.php?check=1&sendtest=1
+ * Если отправка не удалась (success:false), сайт сам пробует запасной канал через FormSubmit.
  */
 
 $CONFIG = require __DIR__ . '/config.php';
-
 if (!is_array($CONFIG)) {
     $CONFIG = [];
 }
+require __DIR__ . '/lib.php';
 
-date_default_timezone_set($CONFIG['timezone'] ?? 'Europe/Moscow');
-
-$method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
-$origin = isset($_SERVER['HTTP_ORIGIN']) ? (string) $_SERVER['HTTP_ORIGIN'] : '';
-$originHost = strtolower((string) (parse_url($origin, PHP_URL_HOST) ?: ''));
-$allowed = array_map('strtolower', isset($CONFIG['allowed_origins']) && is_array($CONFIG['allowed_origins']) ? $CONFIG['allowed_origins'] : []);
-$originOk = ($origin === '' || in_array($originHost, $allowed, true));
+date_default_timezone_set((string) ($CONFIG['timezone'] ?? 'Europe/Moscow'));
 
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
-if ($originOk && $origin !== '') {
-    header('Access-Control-Allow-Origin: https://' . $originHost);
+header('X-Robots-Tag: noindex, nofollow');
+
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+$originHost = strtolower((string) (parse_url($origin, PHP_URL_HOST) ?: ''));
+$allowed = array_map('strtolower', is_array($CONFIG['allowed_origins'] ?? null) ? $CONFIG['allowed_origins'] : []);
+$originOk = ($origin === '' || in_array($originHost, $allowed, true));
+
+if ($originOk && preg_match('~^https?://~', $origin)) {
+    header('Access-Control-Allow-Origin: ' . $origin);
     header('Vary: Origin');
 }
 
@@ -55,214 +60,37 @@ function rd_out(array $payload, int $status = 200): void
 }
 
 /**
- * mbstring может быть отключён — используем простые аналоги.
+ * Клиентские сведения о браузере — только известные поля, без мусора.
  */
-function rd_len(string $s): int
+function rd_clean_client($raw): array
 {
-    return function_exists('mb_strlen') ? (int) mb_strlen($s, 'UTF-8') : strlen($s);
-}
-
-function rd_cut(string $s, int $limit): string
-{
-    if (function_exists('mb_substr')) {
-        return (string) mb_substr($s, 0, $limit, 'UTF-8');
+    if (!is_array($raw)) {
+        return [];
     }
-    return strlen($s) > $limit ? substr($s, 0, $limit) : $s;
-}
-
-/**
- * POST-данные: JSON или обычная форма.
- */
-function rd_input(): array
-{
-    $raw = file_get_contents('php://input');
-    if (is_string($raw) && $raw !== '') {
-        $decoded = json_decode($raw, true);
-        if (is_array($decoded)) {
-            return $decoded;
+    $out = [];
+    foreach (['screen', 'viewport', 'tz', 'lang', 'platform'] as $key) {
+        if (isset($raw[$key]) && is_scalar($raw[$key])) {
+            $out[$key] = rd_cut(trim((string) $raw[$key]), 40);
         }
     }
-    return $_POST;
-}
-
-/**
- * Запрос к API ВКонтакте через cURL (или через потоки, если cURL нет).
- */
-function rd_vk_request(string $apiUrl, string $method, array $params, string $token): array
-{
-    $params['v'] = $params['v'] ?? '5.131';
-    $url = rtrim($apiUrl, '/') . '/' . $method;
-
-    if (function_exists('curl_init')) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => http_build_query($params),
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token],
-            CURLOPT_CONNECTTIMEOUT => 8,
-            CURLOPT_TIMEOUT => 15,
-        ]);
-        $body = curl_exec($ch);
-        $error = curl_error($ch);
-        $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        if ($body === false) {
-            return ['ok' => false, 'error' => 'network: ' . $error];
-        }
-    } else {
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'POST',
-                'header' => "Content-Type: application/x-www-form-urlencoded\r\nAuthorization: Bearer {$token}\r\n",
-                'content' => http_build_query($params),
-                'timeout' => 15,
-                'ignore_errors' => true,
-            ],
-        ]);
-        $body = @file_get_contents($url, false, $context);
-        if ($body === false) {
-            return ['ok' => false, 'error' => 'network: запрос не прошёл'];
-        }
-        $httpCode = 0;
-        if (isset($http_response_header)) {
-            foreach ($http_response_header as $line) {
-                if (preg_match('/^HTTP\/[\d.]+ (\d{3})/', $line, $m)) {
-                    $httpCode = (int) $m[1];
-                }
-            }
+    foreach (['touch', 'webdriver'] as $key) {
+        if (array_key_exists($key, $raw)) {
+            $out[$key] = (bool) $raw[$key];
         }
     }
-
-    $json = json_decode((string) $body, true);
-    if (is_array($json) && isset($json['response'])) {
-        return ['ok' => true, 'response' => $json['response']];
+    if (isset($raw['elapsed']) && is_numeric($raw['elapsed'])) {
+        $out['elapsed'] = max(0, min(86400, round((float) $raw['elapsed'], 1)));
     }
-    $code = is_array($json) && isset($json['error']['error_code']) ? $json['error']['error_code'] : 'http' . $httpCode;
-    $text = is_array($json) && isset($json['error']['error_msg']) ? $json['error']['error_msg'] : 'неожиданный ответ API';
-
-    return ['ok' => false, 'error' => $code . ': ' . $text];
-}
-
-/**
- * Отправка текста заявки получателям в ВК.
- */
-function rd_send_vk(array $config, string $text): array
-{
-    $token = trim((string) ($config['vk_group_token'] ?? ''));
-    if ($token === '') {
-        return ['ok' => false, 'error' => 'ключ доступа сообщества не заполнен (config.php)'];
-    }
-
-    $chatId = (int) ($config['vk_chat_id'] ?? 0);
-    $users = array_values(array_filter(array_map('intval', (array) ($config['vk_recipient_user_ids'] ?? []))));
-
-    if (!$chatId && !$users) {
-        return ['ok' => false, 'error' => 'не указан получатель: vk_chat_id или vk_recipient_user_ids'];
-    }
-
-    $params = [
-        'message' => $text,
-        'random_id' => random_int(1, 2000000000),
-        'disable_mentions' => 1,
-        'dont_parse_links' => 1,
-        'v' => (string) ($config['api_version'] ?? '5.131'),
-    ];
-
-    if ($chatId) {
-        $params['peer_id'] = 2000000000 + $chatId;
-    } else {
-        // messages.send умеет отправлять нескольким пользователям ключом сообщества
-        $params['user_ids'] = implode(',', $users);
-    }
-
-    return rd_vk_request((string) ($config['api_url'] ?? 'https://api.vk.com/method/'), 'messages.send', $params, $token);
-}
-
-/**
- * Дублирование на e-mail (нужно, чтобы на хостинге была подключена почта домена).
- */
-function rd_send_mail(array $config, string $name, string $phone): array
-{
-    if (empty($config['send_to_email'])) {
-        return ['ok' => false, 'skipped' => true];
-    }
-    $to = trim((string) ($config['email_to'] ?? ''));
-    if ($to === '' || !function_exists('mail')) {
-        return ['ok' => false, 'error' => 'почта не настроена на хостинге'];
-    }
-    $subject = '=?UTF-8?B?' . base64_encode('Заявка с сайта ' . ($config['site_name'] ?? 'Рабочий Дом')) . '?=';
-    $bodyPlain = "Имя: {$name}\nТелефон: {$phone}\n\n" . ($config['site_url'] ?? '');
-    $headers = implode("\r\n", [
-        'MIME-Version: 1.0',
-        'Content-Type: text/plain; charset=UTF-8',
-        'From: ' . ($config['site_name'] ?? 'Рабочий Дом') . ' <' . ($config['email_from'] ?? $to) . '>',
-    ]);
-
-    return ['ok' => @mail($to, $subject, $bodyPlain, $headers)];
-}
-
-/**
- * Запись в журнал заявок.
- */
-function rd_log(array $config, array $row): void
-{
-    $file = (string) ($config['log_file'] ?? '');
-    if ($file === '') {
-        return;
-    }
-    $line = json_encode($row, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    if ($line === false) {
-        return;
-    }
-    @file_put_contents($file, $line . "\n", FILE_APPEND | LOCK_EX);
+    return $out;
 }
 
 $input = rd_input();
-$ip = isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '';
-$ua = isset($_SERVER['HTTP_USER_AGENT']) ? rd_cut((string) $_SERVER['HTTP_USER_AGENT'], 180) : '';
-$isAjax = (strpos((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json') !== false)
+$isAjax = (stripos((string) ($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json') !== false)
     || (isset($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower((string) $_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest');
 
-// ---- Режим проверки настроек: submit.php?check=1 ----
-if (isset($_GET['check'])) {
-    $token = trim((string) ($CONFIG['vk_group_token'] ?? ''));
-    $chatId = (int) ($CONFIG['vk_chat_id'] ?? 0);
-    $users = array_values(array_filter(array_map('intval', (array) ($CONFIG['vk_recipient_user_ids'] ?? []))));
-    $logFile = (string) ($CONFIG['log_file'] ?? '');
-
-    $report = [
-        'php' => PHP_VERSION,
-        'curl' => function_exists('curl_init'),
-        'mail' => function_exists('mail'),
-        'mbstring' => function_exists('mb_strlen'),
-        'token_set' => $token !== '',
-        'token_prefix' => $token !== '' ? rd_cut($token, 6) . '…' : null,
-        'recipients_users' => $users,
-        'recipients_chat' => $chatId,
-        'log_writable' => is_file($logFile) ? is_writable($logFile) : @is_writable(dirname($logFile)),
-        'site_url' => $CONFIG['site_url'] ?? null,
-    ];
-
-    if ($token !== '') {
-        $ping = rd_vk_request(
-            (string) ($CONFIG['api_url'] ?? 'https://api.vk.com/method/'),
-            'groups.get',
-            ['group_id' => 0, 'v' => (string) ($CONFIG['api_version'] ?? '5.131')],
-            $token
-        );
-        $report['vk_token_works'] = $ping['ok'];
-        if (!$ping['ok']) {
-            $report['vk_error'] = $ping['error'];
-        }
-    }
-
-    if (isset($_GET['sendtest'])) {
-        $report['test_send'] = rd_send_vk($CONFIG, '✅ Проверка формы сайта ' . ($CONFIG['site_name'] ?? 'Рабочий Дом') . ': заявки будут приходить в ВК. Перезвоните по тестовому номеру не нужно.');
-    }
-
-    rd_out(['success' => true, 'check' => $report]);
-}
+$siteUrl = rtrim((string) ($CONFIG['site_url'] ?? ''), '/') . '/';
+$thanksUrl = $siteUrl . 'thanks.html';
+$failUrl = $siteUrl . 'index.html?error=1#form';
 
 if (!$originOk) {
     rd_out(['success' => false, 'error' => 'origin_not_allowed'], 403);
@@ -272,86 +100,187 @@ if ($method !== 'POST') {
     rd_out(['success' => false, 'error' => 'method_not_allowed'], 405);
 }
 
-// Ловушка для спам-ботов: заполненное скрытое поле = молча «принимаем» и ничего не шлём.
+// Ловушка для спам-ботов: заполненное скрытое поле — молча «принимаем» и ничего не шлём.
 if (trim((string) ($input['_honey'] ?? '')) !== '') {
     rd_out(['success' => true, 'ignored' => true]);
 }
 
+$ip = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+if (!rd_valid_ip($ip)) {
+    $ip = '';
+}
+$userAgent = rd_cut(trim((string) ($_SERVER['HTTP_USER_AGENT'] ?? '')), 400);
+$acceptLang = rd_cut(trim((string) ($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '')), 120);
+$page = rd_cut(trim((string) ($input['_url'] ?? $siteUrl)), 200);
+$vid = rd_vid_clean((string) ($input['vid'] ?? ''));
+$client = rd_clean_client($input['client'] ?? null);
+
 $name = trim((string) ($input['name'] ?? ''));
-$name = preg_replace('/\s+/u', ' ', $name) ?? $name;
+$name = trim(preg_replace('/\s+/u', ' ', $name) ?? $name);
 $name = rd_cut($name, 60);
 
-$phone = trim((string) ($input['phone'] ?? ''));
-$phone = preg_replace('/[^\d+\-\s()]/u', '', $phone) ?? $phone;
-$phone = trim(preg_replace('/\s+/u', ' ', $phone) ?? $phone);
-$digits = preg_replace('/\D/', '', $phone) ?? '';
-
+$rawPhone = (string) ($input['phone'] ?? '');
+$phone = rd_norm_phone(rd_cut($rawPhone, 40));
 $consent = !empty($input['consent']);
 
+$blocks = rd_blocklist_load($CONFIG);
+$hits = rd_blocklist_hit($blocks, $ip, $phone['key'], $vid);
+
+$dataDir = rd_data_dir($CONFIG);
+$leadsFile = rd_leads_file($CONFIG);
+
+$newId = date('Ymd-His') . '-' . bin2hex(random_bytes(3));
+
+/**
+ * Базовая запись журнала.
+ */
+function rd_base_lead(string $id, string $name, array $phone, bool $consent, string $ip, string $vid, string $page, string $ua, string $acceptLang, array $client): array
+{
+    return [
+        'id' => $id,
+        'time' => date('c'),
+        'status' => 'error',
+        'blocked_by' => [],
+        'name' => $name,
+        'phone' => $phone['display'],
+        'phone_key' => $phone['key'],
+        'consent' => $consent,
+        'ip' => $ip,
+        'vid' => $vid,
+        'page' => $page,
+        'geo' => null,
+        'ua' => $ua,
+        'ua_info' => rd_parse_ua($ua),
+        'client' => $client,
+        'accept_lang' => $acceptLang,
+        'flags' => ['fast' => false, 'webdriver' => false, 'bot_ua' => false, 'repeat_ip' => false],
+        'channels' => ['email' => false, 'vk' => false],
+        'error' => null,
+    ];
+}
+
+// ---------------------------------------------------------------------------
+// 1. Заблокированный отправитель: заявку не отправляем, попытку записываем.
+// ---------------------------------------------------------------------------
+if ($hits) {
+    $lead = rd_base_lead($newId, $name, $phone, $consent, $ip, $vid, $page, $userAgent, $acceptLang, $client);
+    $lead['status'] = 'blocked';
+    $lead['blocked_by'] = $hits;
+    $lead['geo'] = rd_geo_lookup($ip, $CONFIG);
+    rd_lead_append($CONFIG, $lead);
+    if ($isAjax) {
+        rd_out(['success' => true, 'ignored' => true]);
+    }
+    header('Location: ' . $thanksUrl);
+    exit;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Проверка полей.
+// ---------------------------------------------------------------------------
 $errors = [];
 if (rd_len($name) < 2) {
     $errors['name'] = 'Укажите, как к вам обращаться.';
 }
-if (strlen($digits) < 10 || strlen($digits) > 15) {
+if (strlen($phone['digits']) < 10 || strlen($phone['digits']) > 15) {
     $errors['phone'] = 'Укажите корректный номер телефона.';
 }
 if (!$consent) {
     $errors['consent'] = 'Нет согласия на обработку данных.';
 }
 if ($errors) {
-    rd_out(['success' => false, 'errors' => $errors], 422);
+    if ($isAjax) {
+        rd_out(['success' => false, 'errors' => $errors], 422);
+    }
+    header('Location: ' . $failUrl);
+    exit;
 }
 
-// Простая защита от частых отправок с одного адреса.
+// ---------------------------------------------------------------------------
+// 3. Защита от слишком частых отправок с одного IP.
+// ---------------------------------------------------------------------------
 $interval = max(0, (int) ($CONFIG['min_interval_seconds'] ?? 20));
 if ($interval > 0 && $ip !== '') {
-    $bucket = sys_get_temp_dir() . '/rd_' . substr(md5($ip), 0, 16);
+    $rateDir = $dataDir . '/rate';
+    if (!is_dir($rateDir)) {
+        @mkdir($rateDir, 0755, true);
+    }
+    $bucket = $rateDir . '/' . md5($ip);
     $last = (int) @file_get_contents($bucket);
     if ($last > 0 && (time() - $last) < $interval) {
-        rd_out(['success' => false, 'error' => 'too_often'], 429);
+        if ($isAjax) {
+            rd_out(['success' => false, 'error' => 'too_often'], 429);
+        }
+        header('Location: ' . $failUrl);
+        exit;
     }
-    @file_put_contents($bucket, (string) time());
+    @file_put_contents($bucket, (string) time(), LOCK_EX);
 }
 
-$page = rd_cut((string) ($input['_url'] ?? ($CONFIG['site_url'] ?? '')), 200);
-$messageText = '🔔 Новая заявка с сайта ' . ($CONFIG['site_name'] ?? 'Рабочий Дом') . "\n"
-    . 'Имя: ' . $name . "\n"
-    . 'Телефон: ' . $phone . "\n"
-    . 'Страница: ' . $page . "\n"
-    . 'Время: ' . date('d.m.Y H:i') . ' (МСК)';
+// ---------------------------------------------------------------------------
+// 4. Сведения об отправителе: география, флаги.
+// ---------------------------------------------------------------------------
+$lead = rd_base_lead($newId, $name, $phone, $consent, $ip, $vid, $page, $userAgent, $acceptLang, $client);
+$lead['geo'] = rd_geo_lookup($ip, $CONFIG);
 
-$vk = rd_send_vk($CONFIG, $messageText);
-$mail = rd_send_mail($CONFIG, $name, $phone);
-$success = !empty($vk['ok']) || !empty($mail['ok']);
+$uaInfo = rd_parse_ua($userAgent);
+$flags = ['fast' => false, 'webdriver' => false, 'bot_ua' => !empty($uaInfo['bot']), 'repeat_ip' => false];
+if (isset($client['elapsed']) && is_numeric($client['elapsed']) && (float) $client['elapsed'] < 2.0) {
+    $flags['fast'] = true;
+}
+if (!empty($client['webdriver'])) {
+    $flags['webdriver'] = true;
+}
+if ($ip !== '') {
+    $recent = 0;
+    $dayAgo = time() - 86400;
+    foreach (rd_leads_all($CONFIG) as $row) {
+        if (($row['ip'] ?? '') !== $ip || ($row['status'] ?? '') === 'blocked') {
+            continue;
+        }
+        $ts = strtotime((string) ($row['time'] ?? ''));
+        if ($ts && $ts >= $dayAgo) {
+            $recent++;
+        }
+    }
+    if ($recent >= 1) {
+        $flags['repeat_ip'] = true;
+    }
+}
+$lead['flags'] = $flags;
 
-rd_log($CONFIG, [
-    'time' => date('c'),
-    'name' => $name,
-    'phone' => $phone,
-    'ip' => $ip,
-    'ua' => $ua,
-    'page' => $page,
-    'vk_ok' => !empty($vk['ok']),
-    'vk_error' => $vk['error'] ?? null,
-    'mail_ok' => !empty($mail['ok']),
-]);
+// ---------------------------------------------------------------------------
+// 5. Отправка: почта (основной канал) + ВК (если настроен).
+// ---------------------------------------------------------------------------
+$mailResult = rd_send_mail($CONFIG, $lead);
+$lead['channels']['email'] = !empty($mailResult['ok']);
 
-if (!$success && !$isAjax) {
-    header('Location: ' . rtrim((string) ($CONFIG['site_url'] ?? '/'), '/') . '/index.html?error=1#form');
-    exit;
+$vkResult = ['ok' => false, 'error' => 'не настроен'];
+if (rd_vk_configured($CONFIG)) {
+    $geoText = rd_geo_text(is_array($lead['geo']) ? $lead['geo'] : null);
+    $vkText = '🔔 Новая заявка с сайта «' . (string) ($CONFIG['site_name'] ?? 'Рабочий Дом') . "»\n"
+        . 'Имя: ' . $name . "\n"
+        . 'Телефон: ' . $phone['display'] . "\n"
+        . 'IP: ' . ($ip !== '' ? $ip : '—') . ($geoText !== 'не определено' ? ' (' . $geoText . ')' : '') . "\n"
+        . 'Устройство: ' . (string) ($lead['ua_info']['text'] ?? 'не определено') . "\n"
+        . 'Время: ' . date('d.m.Y H:i') . ' (МСК)' . "\n"
+        . 'Админка: ' . rd_admin_url($CONFIG);
+    $vkResult = rd_send_vk($CONFIG, $vkText);
+    $lead['channels']['vk'] = !empty($vkResult['ok']);
 }
 
-if ($success && !$isAjax) {
-    header('Location: ' . (string) ($CONFIG['thanks_url'] ?? ($CONFIG['site_url'] ?? '/')));
-    exit;
-}
+$success = !empty($mailResult['ok']) || !empty($vkResult['ok']);
+$lead['status'] = $success ? 'delivered' : 'error';
+$lead['error'] = $success ? null : trim(($mailResult['error'] ?? 'письмо не отправлено') . '; ВК: ' . ($vkResult['error'] ?? 'не настроен'));
 
-rd_out([
-    'success' => $success,
-    'channels' => [
-        'vk' => !empty($vk['ok']),
-        'mail' => !empty($mail['ok']),
-        'log' => true,
-    ],
-    'error' => $success ? null : ($vk['error'] ?? 'не удалось отправить заявку'),
-]);
+rd_lead_append($CONFIG, $lead);
+
+if ($isAjax) {
+    rd_out([
+        'success' => $success,
+        'channels' => $lead['channels'],
+        'error' => $success ? null : $lead['error'],
+    ]);
+}
+header('Location: ' . ($success ? $thanksUrl : $failUrl));
+exit;
