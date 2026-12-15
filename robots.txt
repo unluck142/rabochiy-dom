@@ -1,5 +1,8 @@
 User-agent: *
 Allow: /
 Disallow: /thanks.html
+Disallow: /admin.php
+Disallow: /submit.php
+Disallow: /rd_data/
 
-Sitemap: https://unluck142.github.io/rabochiy-dom/sitemap.xml
+Sitemap: https://xn----btbhbvqepdsvn0mqa.xn--p1ai/sitemap.xml

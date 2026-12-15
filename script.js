@@ -1,8 +1,10 @@
 /* ==========================================================================
    Рабочий Дом — обработка формы обратного звонка
-   1) Сначала заявка уходит на submit.php (тот отправляет её в ВКонтакте).
-   2) Если PHP-обработчик недоступен (например, страница открыта с GitHub Pages)
-      или ВК не ответил — заявка уходит через FormSubmit на почту.
+   1) Заявка уходит на submit.php: он проверяет блок-лист, сохраняет сведения
+      об отправителе (IP, география, устройство) и отправляет письмо на почту
+      (и, если настроено, в ВКонтакте).
+   2) Если PHP-обработчик недоступен (например, сайт открыт с GitHub Pages)
+      или не смог отправить письмо — заявка уходит через FormSubmit на ту же почту.
    3) Если и это не удалось — показываем телефон и готовое письмо.
    Без JavaScript форма работает как обычная HTML-форма (submit.php + thanks.html).
    ========================================================================== */
@@ -12,8 +14,10 @@
   var form = document.getElementById('callback-form');
   if (!form) return;
 
-  var VK_ENDPOINT = 'submit.php';
-  var MAIL_ENDPOINT = 'https://formsubmit.co/ajax/rodnoydom1@yandex.ru';
+  var PAGE_START = Date.now();
+  var FORM_ENDPOINT = 'submit.php';
+  var FALLBACK_ENDPOINT = 'https://formsubmit.co/ajax/kachkaryov2011@yandex.ru';
+  var FALLBACK_EMAIL = 'kachkaryov2011@yandex.ru';
 
   var nameInput = document.getElementById('cf-name');
   var phoneInput = document.getElementById('cf-phone');
@@ -33,6 +37,62 @@
   // Включаем собственную проверку полей (без всплывающих подсказок браузера).
   // Если JavaScript отключён, работают стандартные атрибуты required.
   form.noValidate = true;
+
+  /**
+   * ID посетителя: случайный номер в localStorage и cookie этого браузера.
+   * Нужен только для защиты от спама (по нему можно заблокировать отправителя).
+   */
+  function getVid() {
+    var v = '';
+    try {
+      v = window.localStorage.getItem('rd_vid') || '';
+    } catch (e) {}
+    if (!/^[a-f0-9]{16}$/.test(v)) {
+      var m = document.cookie.match(/(?:^|;\s*)rd_vid=([a-f0-9]{16})/);
+      v = m ? m[1] : '';
+    }
+    if (!/^[a-f0-9]{16}$/.test(v)) {
+      var arr = new Uint8Array(8);
+      if (window.crypto && window.crypto.getRandomValues) {
+        window.crypto.getRandomValues(arr);
+      } else {
+        for (var i = 0; i < 8; i++) arr[i] = Math.floor(Math.random() * 256);
+      }
+      v = '';
+      for (var j = 0; j < 8; j++) v += ('0' + arr[j].toString(16)).slice(-2);
+    }
+    try {
+      window.localStorage.setItem('rd_vid', v);
+    } catch (e) {}
+    try {
+      document.cookie = 'rd_vid=' + v + '; max-age=31536000; path=/; SameSite=Lax';
+    } catch (e) {}
+    return v;
+  }
+
+  /**
+   * Сведения о браузере для проверки заявок (экран, часовой пояс, язык, время заполнения).
+   */
+  function getClientInfo() {
+    try {
+      return {
+        screen: (window.screen && screen.width ? screen.width : 0) + 'x' + (window.screen && screen.height ? screen.height : 0),
+        viewport: window.innerWidth + 'x' + window.innerHeight,
+        tz: (window.Intl && Intl.DateTimeFormat) ? (Intl.DateTimeFormat().resolvedOptions().timeZone || '') : '',
+        lang: navigator.language || '',
+        platform: navigator.platform || '',
+        touch: (navigator.maxTouchPoints || 0) > 0,
+        elapsed: Math.round((Date.now() - PAGE_START) / 100) / 10,
+        webdriver: navigator.webdriver === true
+      };
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function currentPageUrl() {
+    return window.location.origin + window.location.pathname;
+  }
 
   function setError(input, errorEl, message) {
     if (message) {
@@ -112,11 +172,42 @@
 
   function showError() {
     var mailBody = 'Имя: ' + nameInput.value.trim() + '\nТелефон: ' + phoneInput.value.trim() + '\n';
-    var mailto = 'mailto:rodnoydom1@yandex.ru?subject=' + encodeURIComponent('Заявка с сайта «Рабочий Дом»') + '&body=' + encodeURIComponent(mailBody);
+    var mailto = 'mailto:' + FALLBACK_EMAIL + '?subject=' + encodeURIComponent('Заявка с сайта «Рабочий Дом»') + '&body=' + encodeURIComponent(mailBody);
     showStatus(
       'Не получилось отправить заявку автоматически. <a href="tel:+79645750330">Позвоните нам: +7 964 575-03-30</a> или <a href="' + mailto + '">отправьте заявку письмом</a>.',
       true
     );
+  }
+
+  function sendTo(url, payload, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var timer = window.setTimeout(function () {
+        if (controller) controller.abort();
+        reject(new Error('timeout'));
+      }, timeoutMs);
+
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify(payload),
+        signal: controller ? controller.signal : undefined
+      })
+        .then(function (response) {
+          return response.json().catch(function () { return {}; });
+        })
+        .then(function (data) {
+          window.clearTimeout(timer);
+          resolve(String(data && data.success) === 'true');
+        })
+        .catch(function (err) {
+          window.clearTimeout(timer);
+          reject(err);
+        });
+    });
   }
 
   form.addEventListener('submit', function (event) {
@@ -144,57 +235,42 @@
     submitBtn.textContent = 'Отправляем…';
     statusEl.hidden = true;
 
-    var payload = {
-      name: nameInput.value.trim(),
-      phone: phoneInput.value.trim(),
+    var name = nameInput.value.trim();
+    var phone = phoneInput.value.trim();
+    var pageUrl = currentPageUrl();
+
+    // Заявка на submit.php: с ID посетителя и сведениями о браузере (для проверки и блокировки).
+    var serverPayload = {
+      name: name,
+      phone: phone,
+      consent: 'Да',
+      vid: getVid(),
+      client: getClientInfo(),
+      _honey: honeyInput ? honeyInput.value : '',
+      _url: pageUrl
+    };
+
+    // Запасной путь (FormSubmit): только необходимые поля.
+    var mailPayload = {
+      name: name,
+      phone: phone,
       consent: 'Да',
       _subject: 'Заявка с сайта «Рабочий Дом»',
       _template: 'table',
       _captcha: 'false',
-      _url: 'https://unluck142.github.io/rabochiy-dom/'
+      _url: 'https://xn----btbhbvqepdsvn0mqa.xn--p1ai/'
     };
 
-    function sendTo(url, timeoutMs) {
-      return new Promise(function (resolve, reject) {
-        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        var timer = window.setTimeout(function () {
-          if (controller) controller.abort();
-          reject(new Error('timeout'));
-        }, timeoutMs);
-
-        fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-          },
-          body: JSON.stringify(payload),
-          signal: controller ? controller.signal : undefined
-        })
-          .then(function (response) {
-            return response.json().catch(function () { return {}; });
-          })
-          .then(function (data) {
-            window.clearTimeout(timer);
-            resolve(String(data && data.success) === 'true');
-          })
-          .catch(function (err) {
-            window.clearTimeout(timer);
-            reject(err);
-          });
-      });
-    }
-
-    // Порядок: ВК (submit.php) → почта (FormSubmit) → предложение позвонить
-    sendTo(VK_ENDPOINT, 12000)
+    // Порядок: submit.php (почта с хостинга / ВК) → FormSubmit (почта) → телефон и письмо
+    sendTo(FORM_ENDPOINT, serverPayload, 15000)
       .catch(function () { return false; })
-      .then(function (sentToVk) {
-        if (sentToVk) return true;
-        return sendTo(MAIL_ENDPOINT, 25000).catch(function () { return false; });
+      .then(function (sent) {
+        if (sent) return true;
+        return sendTo(FALLBACK_ENDPOINT, mailPayload, 25000).catch(function () { return false; });
       })
       .then(function (sent) {
         if (sent) {
-          showSuccess(nameInput.value.trim());
+          showSuccess(name);
         } else {
           showError();
         }
