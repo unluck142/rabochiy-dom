@@ -102,8 +102,25 @@
     ]
   }
   </script>
+
+  <!-- Подтверждение прав в Яндекс.Вебмастере -->
+  <meta name="yandex-verification" content="9ed2369dce2d9ba2">
 </head>
 <body>
+  <!-- Yandex.Metrika counter -->
+  <script type="text/javascript">
+      (function(m,e,t,r,i,k,a){
+          m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};
+          m[i].l=1*new Date();
+          for (var j = 0; j < document.scripts.length; j++) {if (document.scripts[j].src === r) { return; }}
+          k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)
+      })(window, document,'script','https://mc.yandex.ru/metrika/tag.js?id=115113592', 'ym');
+
+      ym(115113592, 'init', {ssr:true, webvisor:true, clickmap:true, ecommerce:"dataLayer", referrer: document.referrer, url: location.href, accurateTrackBounce:true, trackLinks:true});
+  </script>
+  <noscript><div><img src="https://mc.yandex.ru/watch/115113592" style="position:absolute; left:-9999px;" alt="" /></div></noscript>
+  <!-- /Yandex.Metrika counter -->
+
   <a class="skip-link" href="#main">Перейти к содержанию</a>
 
   <header class="site-header">
@@ -422,13 +439,13 @@
 
             <div class="field">
               <label for="cf-name">Как к вам обращаться</label>
-              <input id="cf-name" type="text" name="name" autocomplete="name" placeholder="Например, Иван" required maxlength="60" aria-describedby="cf-name-error">
+              <input id="cf-name" class="ym-disable-keys" type="text" name="name" autocomplete="name" placeholder="Например, Иван" required maxlength="60" aria-describedby="cf-name-error">
               <p class="field__error" id="cf-name-error" role="alert" hidden>Напишите, как к вам обращаться.</p>
             </div>
 
             <div class="field">
               <label for="cf-phone">Телефон</label>
-              <input id="cf-phone" type="tel" name="phone" autocomplete="tel" inputmode="tel" placeholder="+7 ___ ___-__-__" required maxlength="25" aria-describedby="cf-phone-error">
+              <input id="cf-phone" class="ym-disable-keys" type="tel" name="phone" autocomplete="tel" inputmode="tel" placeholder="+7 ___ ___-__-__" required maxlength="25" aria-describedby="cf-phone-error">
               <p class="field__error" id="cf-phone-error" role="alert" hidden>Укажите номер телефона — не меньше 10 цифр.</p>
             </div>
 
