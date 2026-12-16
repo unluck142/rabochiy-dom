@@ -1,0 +1,235 @@
+<!--
+  Рабочий Дом — перехват формы старого сайта на Craftum (rabochiydom.ru).
+  Куда вставлено: Craftum → Настройки сайта → HTML → Пользовательский HTML </body> →
+  код «Заявки — Рабочий Дом (антиспам)» (сохранено и опубликовано для всех страниц).
+  Что делает: перехватывает отправку формы Craftum (form.cli-form) и отправляет заявку
+  в наш submit.php (source=craftum) с IP/географией/устройством, показывает своё «Спасибо».
+  Файл хранится как резервная копия кода; на боевом сайте его вставлять не нужно.
+-->
+<script>
+(function () {
+  'use strict';
+  if (window.__rdCraftumFormInstalled) return;
+  window.__rdCraftumFormInstalled = true;
+
+  var ENDPOINT = 'https://xn----btbhbvqepdsvn0mqa.xn--p1ai/submit.php';
+  var PAGE_START = Date.now();
+  var submitting = false;
+  var hiddenNodes = [];
+  var successBox = null;
+  var statusBox = null;
+
+  function getVid() {
+    var v = '';
+    try { v = window.localStorage.getItem('rd_vid') || ''; } catch (e) {}
+    if (!/^[a-f0-9]{16}$/.test(v)) {
+      var m = document.cookie.match(/(?:^|;\s*)rd_vid=([a-f0-9]{16})/);
+      v = m ? m[1] : '';
+    }
+    if (!/^[a-f0-9]{16}$/.test(v)) {
+      var arr = new Uint8Array(8);
+      if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(arr);
+      else for (var i = 0; i < 8; i++) arr[i] = Math.floor(Math.random() * 256);
+      v = '';
+      for (var j = 0; j < 8; j++) v += ('0' + arr[j].toString(16)).slice(-2);
+    }
+    try { window.localStorage.setItem('rd_vid', v); } catch (e) {}
+    try { document.cookie = 'rd_vid=' + v + '; max-age=31536000; path=/; SameSite=Lax'; } catch (e) {}
+    return v;
+  }
+
+  function getClientInfo() {
+    try {
+      return {
+        screen: (window.screen && screen.width ? screen.width : 0) + 'x' + (window.screen && screen.height ? screen.height : 99),
+        viewport: window.innerWidth + 'x' + window.innerHeight,
+        tz: (window.Intl && Intl.DateTimeFormat) ? (Intl.DateTimeFormat().resolvedOptions().timeZone || '') : '',
+        lang: navigator.language || '',
+        platform: navigator.platform || '',
+        touch: (navigator.maxTouchPoints || 0) > 0,
+        elapsed: Math.round((Date.now() - PAGE_START) / 100) / 10,
+        webdriver: navigator.webdriver === true
+      };
+    } catch (e) { return {}; }
+  }
+
+  function resetPopupUI() {
+    if (!hiddenNodes.length && !successBox && !statusBox) return;
+    for (var i = 0; i < hiddenNodes.length; i++) {
+      try { hiddenNodes[i].el.style.display = hiddenNodes[i].disp; } catch (e) {}
+    }
+    hiddenNodes = [];
+    if (successBox && successBox.parentNode) successBox.parentNode.removeChild(successBox);
+    successBox = null;
+    if (statusBox && statusBox.parentNode) statusBox.parentNode.removeChild(statusBox);
+    statusBox = null;
+  }
+
+  function ensureStatus(form) {
+    if (!statusBox || !statusBox.parentNode) {
+      statusBox = document.createElement('div');
+      statusBox.id = 'rd-craftum-status';
+      statusBox.setAttribute('role', 'status');
+      statusBox.setAttribute('aria-live', 'polite');
+      statusBox.style.cssText = 'margin:12px 0 0;padding:10px 14px;border-radius:12px;font:500 14px/1.45 Arial,Helvetica,sans-serif;text-align:left;box-sizing:border-box;';
+      statusBox.style.display = 'none';
+      if (form && form.parentNode) form.parentNode.insertBefore(statusBox, form.nextSibling);
+    }
+    return statusBox;
+  }
+
+  function setStatus(form, html, kind) {
+    var el = ensureStatus(form);
+    el.innerHTML = html;
+    el.style.display = 'block';
+    if (kind === 'error') { el.style.background = '#FDE4E4'; el.style.color = '#7F1D1D'; el.style.border = '1px solid #EFA3A3'; }
+    else if (kind === 'ok') { el.style.background = '#E7F5D4'; el.style.color = '#2D4B0B'; el.style.border = '1px solid #9CCB5A'; }
+    else { el.style.background = '#F2F3EF'; el.style.color = '#17201C'; el.style.border = '1px solid #D5D9D2'; }
+  }
+
+  function showSuccess(form, name) {
+    var popup = form.closest ? form.closest('[data-popup="true"]') : null;
+    var content = popup ? (popup.querySelector('.cli-popup__content') || popup) : (form.parentNode || document.body);
+    var kids = content.children;
+    hiddenNodes = [];
+    for (var i = 0; i < kids.length; i++) {
+      var el = kids[i];
+      if (el.hasAttribute && el.hasAttribute('data-popup-close')) continue;
+      hiddenNodes.push({ el: el, disp: el.style.display });
+      el.style.display = 'none';
+    }
+    var box = document.createElement('div');
+    box.id = 'rd-craftum-success';
+    box.setAttribute('role', 'status');
+    box.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;padding:16px 0 8px;font-family:Arial,Helvetica,sans-serif;color:#17201C;';
+    var icon = document.createElement('span');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:50%;background:#A3E635;color:#17201C;font-size:28px;font-weight:700;line-height:1;';
+    icon.textContent = '✓';
+    var title = document.createElement('div');
+    title.style.cssText = 'font-size:26px;font-weight:700;line-height:1.25;max-width:520px;';
+    var clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    title.textContent = clean ? 'Спасибо, ' + clean + '! Заявка отправлена.' : 'Спасибо! Заявка отправлена.';
+    var text = document.createElement('div');
+    text.style.cssText = 'font-size:16px;line-height:1.5;color:#3B433F;max-width:460px;';
+    text.textContent = 'Мы перезвоним вам в ближайшее время. Если удобнее — позвоните сами: +7 964 575-03-30.';
+    box.appendChild(icon);
+    box.appendChild(title);
+    box.appendChild(text);
+    content.appendChild(box);
+    successBox = box;
+    try { box.setAttribute('tabindex', '-1'); box.focus({ preventScroll: true }); } catch (e) {}
+  }
+
+  function showError(form) {
+    setStatus(form, 'Не получилось отправить заявку. <a href="tel:+79645750330" style="color:inherit;font-weight:700">Позвоните нам: +7 964 575-03-30</a> или <a href="mailto:kachkaryov2011@yandex.ru?subject=' + encodeURIComponent('Заявка с сайта «Рабочий Дом»') + '" style="color:inherit;font-weight:700">отправьте заявку письмом</a>.', 'error');
+  }
+
+  function handle(form) {
+    if (submitting) return;
+    if (!form || !form.classList || !form.classList.contains('cli-form')) return;
+    if (successBox) resetPopupUI();
+
+    var nameInput = form.querySelector('input[name="Имя"]') || form.querySelector('input[type="text"]');
+    var phoneInput = form.querySelector('input[name="Телефон"]') || form.querySelector('input[type="tel"]');
+    var name = nameInput ? String(nameInput.value).replace(/\s+/g, ' ').trim() : '';
+    var phone = phoneInput ? String(phoneInput.value).trim() : '';
+    var digits = phone.replace(/\D/g, '');
+
+    if (name.length < 2) {
+      setStatus(form, 'Пожалуйста, укажите, как к вам обращаться.', 'error');
+      try { nameInput.focus(); } catch (e) {}
+      return;
+    }
+    if (digits.length < 10 || digits.length > 15) {
+      setStatus(form, 'Укажите корректный номер телефона — не меньше 10 цифр.', 'error');
+      try { phoneInput.focus(); } catch (e) {}
+      return;
+    }
+
+    submitting = true;
+    var btn = form.querySelector('button[type="submit"], input[type="submit"]');
+    var origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.add('loading');
+      if (btn.tagName === 'BUTTON') btn.innerHTML = 'Отправляем…'; else btn.value = 'Отправляем…';
+    }
+    setStatus(form, 'Отправляем заявку…', 'info');
+
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = setTimeout(function () { if (controller) controller.abort(); }, 15000);
+    var finish = function (ok) {
+      clearTimeout(timer);
+      submitting = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.classList.remove('loading');
+        if (btn.tagName === 'BUTTON') btn.innerHTML = origHtml; else btn.value = origHtml;
+      }
+      if (ok) showSuccess(form, name); else showError(form);
+    };
+
+    fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({
+        name: name,
+        phone: phone,
+        consent: 'Да',
+        source: 'craftum',
+        vid: getVid(),
+        client: getClientInfo(),
+        _honey: '',
+        _url: window.location.href
+      }),
+      signal: controller ? controller.signal : undefined
+    })
+      .then(function (r) { return r.json().catch(function () { return {}; }); })
+      .then(function (data) { finish(!!(data && String(data.success) === 'true')); })
+      .catch(function () { finish(false); });
+  }
+
+  function isPopupTrigger(el) {
+    var popup = document.querySelector('[data-popup="true"]');
+    if (!el || !el.closest) return false;
+    if (el.closest('[data-popup-close]')) return true;
+    if (popup && popup.id) {
+      var a = el.closest('a');
+      if (a && String(a.getAttribute('href') || '').indexOf(popup.id) !== -1) return true;
+    }
+    return !!el.closest('[data-popup]');
+  }
+
+  // Перехват в capture-фазе на window: срабатывает раньше обработчиков Craftum,
+  // поэтому заявка не уходит в форму Craftum, а отправляется на наш submit.php.
+  window.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var btn = t.closest('form.cli-form [type="submit"]');
+    if (btn) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+      handle(btn.closest('form.cli-form'));
+      return;
+    }
+    if (isPopupTrigger(t)) setTimeout(resetPopupUI, 30);
+  }, true);
+
+  window.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || !form.classList || !form.classList.contains('cli-form')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    handle(form);
+  }, true);
+
+  // При вводе в поля убираем старую ошибку
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t && t.closest && t.closest('form.cli-form') && statusBox && statusBox.parentNode) statusBox.style.display = 'none';
+  }, true);
+})();
+</script>

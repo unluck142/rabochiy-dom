@@ -32,6 +32,8 @@ $config = [
     'allowed_origins' => [
         'xn----btbhbvqepdsvn0mqa.xn--p1ai',
         'www.xn----btbhbvqepdsvn0mqa.xn--p1ai',
+        'rabochiydom.ru',
+        'www.rabochiydom.ru',
         'unluck142.github.io',
         '127.0.0.1',
         'localhost',
@@ -44,8 +46,8 @@ $config = [
     // dom — основной сайт; craftum — старый сайт на Craftum (форма встраивается через zayavka.html).
     // 'short' попадает в тему письма (для dom используется название «Рабочий Дом»).
     'sources' => [
-        'dom' => ['label' => 'дом-трудолюбия.рф (новый сайт)', 'short' => ''],
-        'craftum' => ['label' => 'rabochiydom.ru (Craftum)', 'short' => 'rabochiydom.ru'],
+        'dom' => ['label' => 'дом-трудолюбия.рф (новый сайт)', 'short' => '', 'host' => 'xn----btbhbvqepdsvn0mqa.xn--p1ai'],
+        'craftum' => ['label' => 'rabochiydom.ru (Craftum)', 'short' => 'rabochiydom.ru', 'host' => 'rabochiydom.ru'],
     ],
 
     // Папка с журналом заявок, блок-листом и кэшем (закрыта от веба через .htaccess).
