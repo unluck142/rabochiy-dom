@@ -29,6 +29,7 @@ header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
 header('X-Robots-Tag: noindex, nofollow');
+header('X-Frame-Options: DENY');
 
 $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
@@ -112,6 +113,21 @@ $page = rd_cut(trim((string) ($input['_url'] ?? $siteUrl)), 200);
 $vid = rd_vid_clean((string) ($input['vid'] ?? ''));
 $client = rd_clean_client($input['client'] ?? null);
 
+// Источник заявки: dom (новый сайт) или craftum (старый сайт на Craftum, форма в iframe zayavka.html).
+$sources = is_array($CONFIG['sources'] ?? null) ? $CONFIG['sources'] : [];
+$source = 'dom';
+$sourceInput = strtolower(trim((string) ($input['source'] ?? '')));
+if ($sourceInput !== '' && isset($sources[$sourceInput])) {
+    $source = $sourceInput;
+}
+foreach ($sources as $srcKey => $srcInfo) {
+    $srcHost = strtolower(trim((string) ($srcInfo['host'] ?? '')));
+    if ($srcHost !== '' && $originHost === $srcHost) {
+        $source = (string) $srcKey;
+        break;
+    }
+}
+
 $name = trim((string) ($input['name'] ?? ''));
 $name = trim(preg_replace('/\s+/u', ' ', $name) ?? $name);
 $name = rd_cut($name, 60);
@@ -161,6 +177,7 @@ function rd_base_lead(string $id, string $name, array $phone, bool $consent, str
 // ---------------------------------------------------------------------------
 if ($hits) {
     $lead = rd_base_lead($newId, $name, $phone, $consent, $ip, $vid, $page, $userAgent, $acceptLang, $client);
+    $lead['source'] = $source;
     $lead['status'] = 'blocked';
     $lead['blocked_by'] = $hits;
     $lead['geo'] = rd_geo_lookup($ip, $CONFIG);
@@ -218,6 +235,7 @@ if ($interval > 0 && $ip !== '') {
 // 4. Сведения об отправителе: география, флаги.
 // ---------------------------------------------------------------------------
 $lead = rd_base_lead($newId, $name, $phone, $consent, $ip, $vid, $page, $userAgent, $acceptLang, $client);
+$lead['source'] = $source;
 $lead['geo'] = rd_geo_lookup($ip, $CONFIG);
 
 $uaInfo = rd_parse_ua($userAgent);
@@ -255,7 +273,10 @@ $lead['channels']['email'] = !empty($mailResult['ok']);
 $vkResult = ['ok' => false, 'error' => 'не настроен'];
 if (rd_vk_configured($CONFIG)) {
     $geoText = rd_geo_text(is_array($lead['geo']) ? $lead['geo'] : null);
+    $vkSourceInfo = is_array($CONFIG['sources'][$source] ?? null) ? $CONFIG['sources'][$source] : [];
+    $vkSourceLabel = (string) ($vkSourceInfo['label'] ?? '');
     $vkText = '🔔 Новая заявка с сайта «' . (string) ($CONFIG['site_name'] ?? 'Рабочий Дом') . "»\n"
+        . ($vkSourceLabel !== '' ? 'Сайт: ' . $vkSourceLabel . "\n" : '')
         . 'Имя: ' . $name . "\n"
         . 'Телефон: ' . $phone['display'] . "\n"
         . 'IP: ' . ($ip !== '' ? $ip : '—') . ($geoText !== 'не определено' ? ' (' . $geoText . ')' : '') . "\n"

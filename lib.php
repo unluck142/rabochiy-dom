@@ -615,6 +615,12 @@ function rd_lead_from(array $config, string $leadId): ?array
 function rd_build_email(array $lead, array $config): array
 {
     $siteName = (string) ($config['site_name'] ?? 'Рабочий Дом');
+    $sourceKey = (string) ($lead['source'] ?? 'dom');
+    $sources = is_array($config['sources'] ?? null) ? $config['sources'] : [];
+    $sourceInfo = is_array($sources[$sourceKey] ?? null) ? $sources[$sourceKey] : [];
+    $sourceLabel = (string) ($sourceInfo['label'] ?? $siteName);
+    $sourceShort = trim((string) ($sourceInfo['short'] ?? ''));
+    $siteCaption = $sourceShort !== '' ? $sourceShort : '«' . $siteName . '»';
     $name = (string) ($lead['name'] ?? '');
     $phone = (string) ($lead['phone'] ?? '');
     $ip = (string) ($lead['ip'] ?? '');
@@ -632,7 +638,7 @@ function rd_build_email(array $lead, array $config): array
     if ($isTest) {
         $subject = 'Проверка писем с сайта «' . $siteName . '» — всё работает';
     } else {
-        $subject = ($suspicious ? '⚠️ Подозрительная заявка' : 'Новая заявка') . ' с сайта «' . $siteName . '»: ' . $name . ', ' . $phone;
+        $subject = ($suspicious ? '⚠️ Подозрительная заявка' : 'Новая заявка') . ' с сайта ' . $siteCaption . ': ' . $name . ', ' . $phone;
     }
     $subject = trim(preg_replace('/[\r\n]+/', ' ', $subject) ?? $subject);
 
@@ -655,6 +661,9 @@ function rd_build_email(array $lead, array $config): array
         ['Согласие на обработку данных', !empty($lead['consent']) ? 'да' : 'нет'],
         ['Время (МСК)', $timeText],
     ];
+    if (!$isTest) {
+        $rows[] = ['Сайт', $sourceLabel];
+    }
     if ($page !== '') {
         $rows[] = ['Страница', $page];
     }
@@ -679,7 +688,7 @@ function rd_build_email(array $lead, array $config): array
         . '<body style="margin:0;padding:0;background:#F2F3EF;font-family:Arial,Helvetica,sans-serif;color:#17201C;">'
         . '<div style="max-width:600px;margin:0 auto;padding:20px 12px;">'
         . '<div style="background:#17201C;color:#F2F3EF;border-radius:18px 18px 0 0;padding:22px 26px;">'
-        . '<div style="font-size:13px;color:#A3E635;font-weight:bold;letter-spacing:.02em;">' . rd_h($siteName) . ' · сообщение с сайта</div>'
+        . '<div style="font-size:13px;color:#A3E635;font-weight:bold;letter-spacing:.02em;">' . rd_h($siteName) . ' · сообщение с сайта' . ($sourceShort !== '' ? ' · ' . rd_h($sourceShort) : '') . '</div>'
         . '<div style="font-size:23px;font-weight:bold;margin-top:8px;line-height:1.25;">' . ($isTest ? 'Проверка писем' : ($suspicious ? '⚠️ Подозрительная заявка' : 'Новая заявка')) . '</div>'
         . '</div>'
         . '<div style="background:#FFFFFF;padding:24px 26px;border:1px solid #DADDD6;border-top:0;">';
@@ -745,6 +754,9 @@ function rd_build_email(array $lead, array $config): array
         $text .= "\n";
     }
     $text .= "Имя: {$name}\nТелефон: {$phone}\nСогласие: " . (!empty($lead['consent']) ? 'да' : 'нет') . "\nВремя (МСК): {$timeText}\n";
+    if (!$isTest) {
+        $text .= "Сайт: {$sourceLabel}\n";
+    }
     if ($page !== '') {
         $text .= "Страница: {$page}\n";
     }

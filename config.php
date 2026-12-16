@@ -40,6 +40,14 @@ $config = [
     'site_name' => 'Рабочий Дом',
     'site_url' => 'https://xn----btbhbvqepdsvn0mqa.xn--p1ai/',
 
+    // Сайты, с которых принимаются заявки.
+    // dom — основной сайт; craftum — старый сайт на Craftum (форма встраивается через zayavka.html).
+    // 'short' попадает в тему письма (для dom используется название «Рабочий Дом»).
+    'sources' => [
+        'dom' => ['label' => 'дом-трудолюбия.рф (новый сайт)', 'short' => ''],
+        'craftum' => ['label' => 'rabochiydom.ru (Craftum)', 'short' => 'rabochiydom.ru'],
+    ],
+
     // Папка с журналом заявок, блок-листом и кэшем (закрыта от веба через .htaccess).
     'data_dir' => __DIR__ . '/rd_data',
 

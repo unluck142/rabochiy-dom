@@ -22,6 +22,7 @@ header('X-Robots-Tag: noindex, nofollow');
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
 header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
 
 rd_session_start();
 
@@ -493,6 +494,9 @@ h1{font-size:22px;margin:0 0 4px}
         $statusClass = in_array($status, ['delivered', 'error', 'blocked'], true) ? $status : 'error';
         $uaText = (string) ($lUaInfo['text'] ?? 'не определено');
         $errorText = (string) ($lead['error'] ?? '');
+        $lSource = (string) ($lead['source'] ?? 'dom');
+        $lSourceInfo = is_array($CONFIG['sources'][$lSource] ?? null) ? $CONFIG['sources'][$lSource] : [];
+        $lSourceLabel = (string) ($lSourceInfo['label'] ?? '');
       ?>
       <article class="lead lead--<?= rd_h($statusClass) ?>" id="lead-<?= rd_h($leadId) ?>">
         <div class="lead__head">
@@ -500,6 +504,9 @@ h1{font-size:22px;margin:0 0 4px}
             <div class="lead__name">
               <?= rd_h($lName !== '' ? $lName : 'Без имени') ?>
               <span class="badge badge--<?= rd_h($statusClass) ?>"><?= rd_h($statusLabel) ?></span>
+              <?php if ($lSource !== 'dom' && $lSourceLabel !== ''): ?>
+                <span class="badge badge--note"><?= rd_h($lSourceLabel) ?></span>
+              <?php endif; ?>
               <?php if ($status === 'blocked' && $blockedBy): ?>
                 <span class="badge badge--blocked">причина: <?= rd_h(implode(', ', array_map('rd_block_label', $blockedBy))) ?></span>
               <?php endif; ?>
