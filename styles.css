@@ -1066,6 +1066,40 @@ input {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.site-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, .08);
+  color: var(--muted-dark);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.site-tags__label {
+  color: var(--dark-text);
+  font-weight: 600;
+}
+.site-tags__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.site-tags__list li {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .06);
+  color: #D5DBD7;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
 
 /* ---------- Мобильная панель звонка ---------- */
 .callbar,
